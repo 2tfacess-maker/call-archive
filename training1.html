@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Прослушка звонков</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; background:#f7f7f7; color:#111; }
+    h1,h2 { margin: 0 0 12px 0; }
+    .container { background:#fff; padding:16px; border-radius:8px; box-shadow:0 2px 6px rgba(0,0,0,0.06); }
+    .grid { display:flex; gap:16px; align-items:flex-start; }
+    .form-section { flex:1; min-width:260px; }
+    .table-section { flex:2; min-width:420px; }
+    label { display:block; margin-top:10px; font-size:13px; }
+    input[type="text"], textarea, select, input[type="date"] {
+      width:100%; padding:8px; margin-top:6px; box-sizing:border-box; border:1px solid #d0d0d0; border-radius:4px;
+    }
+    textarea { min-height:60px; resize:vertical; }
+    button { padding:8px 12px; margin-top:10px; cursor:pointer; border-radius:6px; border:1px solid #bbb; background:#f6f6f6; }
+    button.primary { background:#2b8aef; color:white; border-color:#2577d4; }
+    button.danger { background:#ffdddd; border-color:#ff8a8a; }
+    table { width:100%; border-collapse:collapse; margin-top:12px; font-size:14px; }
+    th, td { border:1px solid #e0e0e0; padding:8px; vertical-align:top; text-align:left; background:#fff; }
+    th { background:#f0f0f0; font-weight:600; }
+    .spoiler { margin-top:12px; }
+    .hidden { display:none; }
+    .controls { display:flex; gap:8px; align-items:center; margin-top:8px; }
+    .muted { color:#666; font-size:13px; }
+    .small { padding:6px 8px; font-size:13px; }
+  </style>
+</head>
+<body>
+
+<div class="grid">
+  <!-- Форма -->
+  <div class="container form-section">
+    <h1>Форма внесения данных</h1>
+
+    <label>Название обучающего мероприятия:</label>
+    <input type="text" id="eventName" placeholder="Название">
+
+    <label>ЦА:</label>
+    <input type="text" id="targetAudience" placeholder="Целевая аудитория">
+
+    <label>Зоны роста:</label>
+    <textarea id="growthZones" placeholder="Зоны роста..."></textarea>
+
+    <label>Комментарий:</label>
+    <textarea id="comment" placeholder="Комментарий..."></textarea>
+
+    <label>Участник:</label>
+    <input type="text" id="participant" placeholder="Имя участника">
+
+    <div class="controls">
+      <button id="saveBtn" class="primary" onclick="onSaveClick()">Сохранить</button>
+      <button id="updateBtn" class="primary hidden" onclick="onUpdateClick()">Обновить</button>
+      <button id="cancelBtn" class="small hidden" onclick="onCancelEdit()">Отмена</button>
+    </div>
+
+    <div class="muted" style="margin-top:10px;">
+      Данные хранятся в localStorage браузера — общими для всех по ссылке они не станут.
+    </div>
+  </div>
+
+  <!-- Основная таблица -->
+  <div class="container table-section">
+    <h2>Основная таблица</h2>
+
+    <table id="mainTable">
+      <thead>
+        <tr>
+          <th>Название</th>
+          <th>ЦА</th>
+          <th>Зоны роста</th>
+          <th>Комментарий</th>
+          <th>Участник</th>
+          <th>Действие</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <div class="spoiler">
+      <button id="toggleSpoilerBtn" class="small" onclick="toggleSpoiler()">Показать все записи</button>
+
+      <table id="spoilerTable" class="hidden" style="margin-top:8px;">
+        <thead>
+          <tr>
+            <th>Название</th>
+            <th>ЦА</th>
+            <th>Зоны роста</th>
+            <th>Комментарий</th>
+            <th>Участник</th>
+            <th>Действие</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+  </div>
+</div>
+
+<!-- Архив -->
+<div class="container" style="margin-top:16px;">
+  <h2>Архив записей</h2>
+
+  <div style="display:flex; gap:8px; align-items:center;">
+    <label style="margin:0;">Дата (только дни, когда были записи):</label>
+    <select id="archiveDate" onchange="onArchiveDateChange()" style="min-width:180px;"></select>
+    <button onclick="prevDate()" class="small">⬅ Предыдущая</button>
+    <button onclick="nextDate()" class="small">Следующая ➡</button>
+    <button onclick="downloadCSV()" style="margin-left:auto;">📥 Скачать архив (Excel/CSV)</button>
+  </div>
+
+  <table id="archiveTable">
+    <thead>
+      <tr>
+        <th>Дата / Время</th>
+        <th>Название</th>
+        <th>ЦА</th>
+        <th>Зоны роста</th>
+        <th>Комментарий</th>
+        <th>Участник</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<script>
+  // ======= helpers =======
+  function getRecords() {
+    return JSON.parse(localStorage.getItem('records') || '[]');
+  }
+  function setRecords(arr) {
+    localStorage.setItem('records', JSON.stringify(arr));
+  }
+
+  // индекс редактируемой записи (null если создание новой)
+  let editIndex = null;
+
+  // Инициализация страницы
+  function init() {
+    refreshAll();
+    // prepare UI buttons initial state
+    showSaveMode();
+  }
+
+  function showSaveMode() {
+    document.getElementById('saveBtn').classList.remove('hidden');
+    document.getElementById('updateBtn').classList.add('hidden');
+    document.getElementById('cancelBtn').classList.add('hidden');
+    editIndex = null;
+  }
+
+  function showEditMode() {
+    document.getElementById('saveBtn').classList.add('hidden');
+    document.getElementById('updateBtn').classList.remove('hidden');
+    document.getElementById('cancelBtn').classList.remove('hidden');
+  }
+
+  // ======= CRUD =======
+  function onSaveClick() {
+    const eventName = document.getElementById('eventName').value.trim();
+    const participant = document.getElementById('participant').value.trim();
+    if (!eventName || !participant) {
+      alert('Заполните обязательные поля: Название и Участник!');
+      return;
+    }
+    const record = {
+      // дата в формате YYYY-MM-DD (для группировки по дню)
+      date: new Date().toISOString().split('T')[0],
+      time: new Date().toLocaleTimeString(),
+      eventName,
+      targetAudience: document.getElementById('targetAudience').value.trim(),
+      growthZones: document.getElementById('growthZones').value.trim(),
+      comment: document.getElementById('comment').value.trim(),
+      participant
+    };
+    const records = getRecords();
+    records.push(record);
+    setRecords(records);
+    clearForm();
+    refreshAll();
+  }
+
+  function onUpdateClick() {
+    if (editIndex === null) return;
+    const records = getRecords();
+    if (!records[editIndex]) {
+      alert('Запись не найдена (возможно уже удалена).');
+      showSaveMode();
+      refreshAll();
+      return;
+    }
+    // сохраняем изменения, но сохраняем оригинальные date/time
+    records[editIndex].eventName = document.getElementById('eventName').value.trim();
+    records[editIndex].targetAudience = document.getElementById('targetAudience').value.trim();
+    records[editIndex].growthZones = document.getElementById('growthZones').value.trim();
+    records[editIndex].comment = document.getElementById('comment').value.trim();
+    records[editIndex].participant = document.getElementById('participant').value.trim();
+    setRecords(records);
+    clearForm();
+    showSaveMode();
+    refreshAll();
+  }
+
+  function onCancelEdit() {
+    clearForm();
+    showSaveMode();
+  }
+
+  function clearForm() {
+    document.getElementById('eventName').value = '';
+    document.getElementById('targetAudience').value = '';
+    document.getElementById('growthZones').value = '';
+    document.getElementById('comment').value = '';
+    document.getElementById('participant').value = '';
+  }
+
+  function onEditRecord(index) {
+    const records = getRecords();
+    const r = records[index];
+    if (!r) return;
+    document.getElementById('eventName').value = r.eventName;
+    document.getElementById('targetAudience').value = r.targetAudience || '';
+    document.getElementById('growthZones').value = r.growthZones || '';
+    document.getElementById('comment').value = r.comment || '';
+    document.getElementById('participant').value = r.participant || '';
+    editIndex = index;
+    showEditMode();
+    // прокрутка формы в начало (если нужно)
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function onDeleteRecord(index) {
+    if (!confirm('Удалить запись?')) return;
+    const records = getRecords();
+    records.splice(index, 1);
+    setRecords(records);
+    // если удаляем редактируемую запись — отменим редактирование
+    if (editIndex !== null && editIndex === index) {
+      clearForm();
+      showSaveMode();
+    }
+    refreshAll();
+  }
+
+  // ======= таблицы / спойлер =======
+  function refreshAll() {
+    const records = getRecords();
+    renderMainTable(records);
+    updateArchiveDates(records);
+    renderArchiveTableForSelectedDate();
+  }
+
+  function renderMainTable(records) {
+    const mainBody = document.querySelector('#mainTable tbody');
+    const spoilerBody = document.querySelector('#spoilerTable tbody');
+    mainBody.innerHTML = '';
+    spoilerBody.innerHTML = '';
+
+    if (!records || records.length === 0) {
+      mainBody.innerHTML = '<tr><td colspan="6" class="muted">Нет записей</td></tr>';
+      document.getElementById('toggleSpoilerBtn').classList.add('hidden');
+      document.getElementById('spoilerTable').classList.add('hidden');
+      document.getElementById('toggleSpoilerBtn').textContent = 'Показать все записи';
+      return;
+    }
+
+    // показываем только последнюю запись в основной таблице
+    const lastIndex = records.length - 1;
+    const last = records[lastIndex];
+    mainBody.innerHTML = rowHtml(last, lastIndex);
+
+    // старые — в спойлер (в обратном хронологическом порядке для удобства)
+    if (records.length > 1) {
+      document.getElementById('toggleSpoilerBtn').classList.remove('hidden');
+      // если спойлер скрыт — не показываем тело; но заполним содержимое
+      for (let i = records.length - 2; i >= 0; i--) {
+        spoilerBody.innerHTML += rowHtml(records[i], i);
+      }
+    } else {
+      // нет старых записей
+      document.getElementById('toggleSpoilerBtn').classList.add('hidden');
+      document.getElementById('spoilerTable').classList.add('hidden');
+      document.getElementById('toggleSpoilerBtn').textContent = 'Показать все записи';
+    }
+  }
+
+  function rowHtml(r, idx) {
+    return `<tr>
+      <td>${escapeHtml(r.eventName)}</td>
+      <td>${escapeHtml(r.targetAudience || '')}</td>
+      <td>${escapeHtml(r.growthZones || '')}</td>
+      <td>${escapeHtml(r.comment || '')}</td>
+      <td>${escapeHtml(r.participant || '')}</td>
+      <td>
+        <button class="small" onclick="onEditRecord(${idx})">Редактировать</button>
+        <button class="small danger" onclick="onDeleteRecord(${idx})">Удалить</button>
+      </td>
+    </tr>`;
+  }
+
+  function toggleSpoiler() {
+    const table = document.getElementById('spoilerTable');
+    const btn = document.getElementById('toggleSpoilerBtn');
+    if (table.classList.contains('hidden')) {
+      table.classList.remove('hidden');
+      btn.textContent = 'Скрыть записи';
+    } else {
+      table.classList.add('hidden');
+      btn.textContent = 'Показать все записи';
+    }
+  }
+
+  // ======= архив по датам (только даты с записями) =======
+  function updateArchiveDates(records) {
+    const select = document.getElementById('archiveDate');
+    select.innerHTML = '';
+
+    const dates = [...new Set((records || []).map(r => r.date))].sort();
+    if (dates.length === 0) {
+      // пусто
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '-- записей нет --';
+      select.appendChild(opt);
+      select.disabled = true;
+      return;
+    }
+
+    dates.forEach(d => {
+      const opt = document.createElement('option');
+      opt.value = d;
+      opt.textContent = formatDateForDisplay(d); // человекочитаемо
+      select.appendChild(opt);
+    });
+
+    // если текущая выбранная дата не в списке — ставим последнюю (новейшую)
+    const cur = select.value;
+    if (!cur || !dates.includes(cur)) {
+      select.value = dates[dates.length - 1];
+    }
+    select.disabled = false;
+  }
+
+  // вызывается при смене в select
+  function onArchiveDateChange() {
+    renderArchiveTableForSelectedDate();
+  }
+
+  function renderArchiveTableForSelectedDate() {
+    const records = getRecords();
+    const select = document.getElementById('archiveDate');
+    const chosen = select.value;
+    const body = document.querySelector('#archiveTable tbody');
+    body.innerHTML = '';
+
+    if (!chosen) {
+      body.innerHTML = '<tr><td colspan="6" class="muted">Нет записей</td></tr>';
+      return;
+    }
+
+    const filtered = records.filter(r => r.date === chosen);
+    if (filtered.length === 0) {
+      body.innerHTML = '<tr><td colspan="6" class="muted">Записей в этот день нет</td></tr>';
+      return;
+    }
+    filtered.forEach(r => {
+      body.innerHTML += `<tr>
+        <td>${escapeHtml(r.date)} ${escapeHtml(r.time || '')}</td>
+        <td>${escapeHtml(r.eventName)}</td>
+        <td>${escapeHtml(r.targetAudience || '')}</td>
+        <td>${escapeHtml(r.growthZones || '')}</td>
+        <td>${escapeHtml(r.comment || '')}</td>
+        <td>${escapeHtml(r.participant || '')}</td>
+      </tr>`;
+    });
+  }
+
+  function prevDate() {
+    const select = document.getElementById('archiveDate');
+    if (select.disabled) return;
+    if (select.selectedIndex > 0) {
+      select.selectedIndex -= 1;
+      renderArchiveTableForSelectedDate();
+    }
+  }
+
+  function nextDate() {
+    const select = document.getElementById('archiveDate');
+    if (select.disabled) return;
+    if (select.selectedIndex < select.options.length - 1) {
+      select.selectedIndex += 1;
+      renderArchiveTableForSelectedDate();
+    }
+  }
+
+  // ======= CSV скачивание (весь архив) =======
+  function downloadCSV() {
+    const records = getRecords();
+    if (!records || records.length === 0) {
+      alert('Архив пуст!');
+      return;
+    }
+    let csv = 'Дата;Время;Название;ЦА;Зоны роста;Комментарий;Участник\n';
+    records.forEach(r => {
+      csv += `"${r.date}";"${r.time || ''}";"${escapeCsv(r.eventName)}";"${escapeCsv(r.targetAudience || '')}";"${escapeCsv(r.growthZones || '')}";"${escapeCsv(r.comment || '')}";"${escapeCsv(r.participant || '')}"\n`;
+    });
+
+    // BOM чтобы Excel корректно открыл в Windows
+    const bom = '\uFEFF';
+    const blob = new Blob([bom + csv], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'архив.csv';
+    link.click();
+  }
+
+  // ======= утилиты =======
+  function escapeHtml(s) {
+    if (!s) return '';
+    return String(s)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+  }
+  function escapeCsv(s) {
+    if (s == null) return '';
+    return String(s).replace(/"/g, '""');
+  }
+  function formatDateForDisplay(isoYmd) {
+    // вход: YYYY-MM-DD, вывод: DD.MM.YYYY
+    if (!isoYmd) return isoYmd;
+    const parts = isoYmd.split('-');
+    if (parts.length !== 3) return isoYmd;
+    return `${parts[2]}.${parts[1]}.${parts[0]}`;
+  }
+
+  // старт
+  init();
+</script>
+
+</body>
+</html>
+
